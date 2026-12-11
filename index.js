@@ -12,6 +12,10 @@
   const countryByCode = {
     AED: ["AE", "United Arab Emirates"], AFN: ["AF", "Afghanistan"], ALL: ["AL", "Albania"],
     AMD: ["AM", "Armenia"], ANG: ["CW", "Caribbean Netherlands"], AOA: ["AO", "Angola"],
+    CLF: ["CL", "Chile"], CNH: ["CN", "China"], FOK: ["FO", "Faroe Islands"],
+    GGP: ["GG", "Guernsey"], IMP: ["IM", "Isle of Man"], JEP: ["JE", "Jersey"],
+    KYD: ["KY", "Cayman Islands"], KID: ["KI", "Kiribati"], PYG: ["PY", "Paraguay"],
+    SLE: ["SL", "Sierra Leone"], SHP: ["SH", "Saint Helena"], TVD: ["TV", "Tuvalu"],
     ARS: ["AR", "Argentina"], AUD: ["AU", "Australia"], AWG: ["AW", "Aruba"],
     AZN: ["AZ", "Azerbaijan"], BAM: ["BA", "Bosnia and Herzegovina"], BBD: ["BB", "Barbados"],
     BDT: ["BD", "Bangladesh"], BGN: ["BG", "Bulgaria"], BHD: ["BH", "Bahrain"],
@@ -31,6 +35,7 @@
     GIP: ["GI", "Gibraltar"], GMD: ["GM", "Gambia"], GNF: ["GN", "Guinea"],
     GTQ: ["GT", "Guatemala"], GYD: ["GY", "Guyana"], HKD: ["HK", "Hong Kong"],
     HNL: ["HN", "Honduras"], HUF: ["HU", "Hungary"], IDR: ["ID", "Indonesia"],
+    HRK: ["HR", "Croatia"], HTG: ["HT", "Haiti"],
     ILS: ["IL", "Israel"], INR: ["IN", "India"], IQD: ["IQ", "Iraq"],
     IMP: ["IM", "Isle of Man"],
     IRR: ["IR", "Iran"], ISK: ["IS", "Iceland"], JMD: ["JM", "Jamaica"],
@@ -62,7 +67,7 @@
     UYU: ["UY", "Uruguay"], UZS: ["UZ", "Uzbekistan"], VES: ["VE", "Venezuela"],
     VND: ["VN", "Vietnam"], VUV: ["VU", "Vanuatu"], WST: ["WS", "Samoa"],
     XAF: ["CM", "Central Africa"], XCD: ["AG", "Eastern Caribbean"], XCG: ["CW", "Curaçao and Sint Maarten"], XOF: ["SN", "West Africa"],
-    XPF: ["PF", "French Pacific"], YER: ["YE", "Yemen"], ZAR: ["ZA", "South Africa"],
+    XPF: ["PF", "French Pacific"], XDR: ["UN", "International Monetary Fund"], YER: ["YE", "Yemen"], ZAR: ["ZA", "South Africa"],
     ZMW: ["ZM", "Zambia"], ZWG: ["ZW", "Zimbabwe"], ZWL: ["ZW", "Zimbabwe"]
   };
   const majorPairs = [
@@ -96,6 +101,27 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
   const text = (element, value) => { if (element) element.textContent = value; };
+  const iconPaths = {
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+    coin: '<ellipse cx="12" cy="12" rx="8" ry="10"/><path d="M9 8h4.5a2 2 0 0 1 0 4H9m0 0h5a2 2 0 0 1 0 4H9m1-11v14m4-14v2m0 10v2"/>',
+    arrow: '<path d="M4 10h12m-5-5 5 5-5 5"/>',
+    upRight: '<path d="M5 15 15 5M6 5h9v9"/>',
+    swap: '<path d="M7 4v16m0 0-4-4m4 4 4-4M17 20V4m0 0-4 4m4-4 4 4"/>',
+    down: '<path d="m5 7 5 5 5-5"/>',
+    search: '<circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/>',
+    close: '<path d="m5 5 10 10M15 5 5 15"/>',
+    clock: '<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 1.5"/>',
+    chart: '<path d="M4 18V6m0 12h16M7 15l4-4 3 2 5-6M16 7h3v3"/>',
+    trendUp: '<path d="M4 16 10 10l4 4 6-7m-5 0h5v5"/>',
+    trendDown: '<path d="m4 8 6 6 4-4 6 7m-5 0h5v-5"/>',
+    previous: '<path d="M16 12H4m5 5-5-5 5-5"/>',
+    next: '<path d="M4 12h12m-5-5 5 5-5 5"/>'
+  };
+
+  function svgIcon(name, className = "icon") {
+    const path = iconPaths[name] || iconPaths.globe;
+    return `<svg class="${className}" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
+  }
 
   async function getJson(url, ttl = CACHE_TTL) {
     const saved = cache.get(url);
@@ -139,9 +165,25 @@
 
   function flagFor(code) {
     const region = countryByCode[code]?.[0];
-    if (!region || region.length !== 2 || region === "EU") return region === "EU" ? "🇪🇺" : "🌐";
-    return String.fromCodePoint(...Array.from(region, char => 127397 + char.charCodeAt(0)));
+    return region && /^[A-Z]{2}$/.test(region) ? region.toLowerCase() : null;
   }
+
+  function flagMarkup(code, label) {
+    const region = flagFor(code);
+    if (!region) return svgIcon("globe", "icon flag-fallback");
+    const title = escapeAttribute(label || countryFor(code));
+    const src = `https://flagcdn.com/w40/${region}.png`;
+    return `<img class="flag-image" src="${src}" alt="" title="${title}" loading="lazy" decoding="async">`;
+  }
+
+  document.addEventListener("error", event => {
+    const image = event.target;
+    if (!(image instanceof HTMLImageElement) || !image.classList.contains("flag-image")) return;
+    const fallback = document.createElement("span");
+    fallback.className = "flag-fallback";
+    fallback.innerHTML = svgIcon("globe", "icon");
+    image.replaceWith(fallback.firstElementChild);
+  }, true);
 
   function countryFor(code) {
     return countryByCode[code]?.[1] || "International";
@@ -157,7 +199,7 @@
   }
 
   function currencyAsset(code, name) {
-    return { type: "fiat", id: code, code, name, country: countryFor(code), symbol: currencySymbol(code), icon: flagFor(code) };
+    return { type: "fiat", id: code, code, name, country: countryFor(code), symbol: currencySymbol(code) };
   }
 
   function coinAsset(coin) {
@@ -247,13 +289,17 @@
         const image = document.createElement("img");
         image.src = asset.icon;
         image.alt = "";
+        image.className = "coin-asset-image";
         icon.append(image);
+      } else if (asset.type === "fiat") {
+        icon.innerHTML = flagMarkup(asset.code, asset.country);
       } else {
-        icon.textContent = asset.icon || "🌐";
+        icon.innerHTML = svgIcon("coin", "icon coin-fallback-icon");
       }
       text($(`#${side}Code`), asset.code);
       text($(`#${side}Name`), asset.name);
     }
+    text($("#amountPrefix"), state.from?.type === "fiat" ? state.from.symbol : "CRYPTO");
   }
 
   function setConverterError(message) {
@@ -262,21 +308,28 @@
     text(error, message || "");
   }
 
+  function clearConversionResult() {
+    state.conversionRequest++;
+    setConverterError("");
+    $("#resultValue").classList.remove("result-loading");
+    text($("#resultLabel"), "Your conversion");
+    text($("#resultValue"), "Ready when you are");
+    text($("#rateLine"), "Choose your amount and assets, then get the exchange rate.");
+    text($("#updatedAt"), "Rates update when you convert");
+    text($("#rateSource"), "Fiat: ExchangeRate-API · Crypto: CoinGecko");
+  }
+
   async function convert() {
     if (!state.from || !state.to) return;
     const requestId = ++state.conversionRequest;
     const amount = Number($("#amountInput").value);
     const error = $("#converterError");
     setConverterError("");
-    text($("#resultLabel"), `${Number.isFinite(amount) ? numberFormat(amount, 8) : "—"} ${state.from.code} =`);
+    text($("#resultLabel"), `${Number.isFinite(amount) ? numberFormat(amount, 8) : "—"} ${state.from.code} converts to`);
     text($("#resultValue"), "Loading…");
     $("#resultValue").classList.add("result-loading");
     text($("#rateLine"), "Getting the latest available rate…");
-    text($("#updatedAt"), "Updating market data");
-    const spinner = document.createElement("span");
-    spinner.className = "mini-spinner";
-    spinner.setAttribute("aria-hidden", "true");
-    $("#updatedAt").prepend(spinner);
+    $("#updatedAt").innerHTML = `${svgIcon("clock")} Fetching latest available rate`;
     try {
       if (!Number.isFinite(amount) || amount < 0) throw new Error("Enter a valid amount greater than or equal to zero.");
       const from = state.from;
@@ -371,7 +424,8 @@
 
   function optionIcon(asset) {
     if (asset.type === "crypto" && asset.icon) return `<img src="${escapeAttribute(asset.icon)}" alt="" loading="lazy">`;
-    return escapeHtml(asset.icon || "🌐");
+    if (asset.type === "crypto") return svgIcon("coin", "icon coin-fallback-icon");
+    return flagMarkup(asset.code, asset.country);
   }
 
   function escapeHtml(value) {
@@ -404,15 +458,15 @@
         state[state.pickerSide] = asset;
         state.assetFilter = state.pickerFilter;
         updateConverterLabels();
+        clearConversionResult();
         closePicker();
-        convert();
       });
       list.append(option);
     });
   }
 
   function pairFlag(code) {
-    return flagFor(code);
+    return flagMarkup(code);
   }
 
   async function renderPopularPairs() {
@@ -455,7 +509,7 @@
         card.className = "pair-card";
         card.type = "button";
         card.setAttribute("aria-label", `Convert ${base} to ${target}`);
-        card.innerHTML = `<span class="pair-title"><span class="pair-flags">${pairFlag(base)} ${pairFlag(target)}</span>${base} / ${target}</span><strong class="pair-rate">${Number.isFinite(current) ? numberFormat(current, current < 1 ? 5 : 4) : "—"}</strong><span class="pair-change ${change === null ? "" : change >= 0 ? "positive" : "negative"}">${change === null ? (historyUnavailable ? "Historical data unavailable" : "Historical change unavailable") : `${change >= 0 ? "↑" : "↓"} ${Math.abs(change).toFixed(2)}%`}</span><span class="pair-updated">${currentRates.time_last_update_utc ? `Updated ${dateLabel(currentRates.time_last_update_utc, { month: "short", day: "numeric", year: "numeric" })}` : "Rate unavailable"}</span>`;
+        card.innerHTML = `<span class="pair-title"><span class="pair-flags">${pairFlag(base)} ${pairFlag(target)}</span>${base} / ${target}</span><strong class="pair-rate">${Number.isFinite(current) ? numberFormat(current, current < 1 ? 5 : 4) : "—"}</strong><span class="pair-change ${change === null ? "" : change >= 0 ? "positive" : "negative"}">${change === null ? (historyUnavailable ? "Historical data unavailable" : "Historical change unavailable") : `${svgIcon(change >= 0 ? "trendUp" : "trendDown", "icon trend-icon")} ${Math.abs(change).toFixed(2)}%`}</span><span class="pair-updated">${currentRates.time_last_update_utc ? `Updated ${dateLabel(currentRates.time_last_update_utc, { month: "short", day: "numeric", year: "numeric" })}` : "Rate unavailable"}</span>`;
         card.addEventListener("click", () => {
           const from = state.currencies.find(item => item.code === base);
           const to = state.currencies.find(item => item.code === target);
@@ -463,8 +517,8 @@
             state.from = from;
             state.to = to;
             updateConverterLabels();
+            clearConversionResult();
             navigate("home");
-            convert();
             $("#converter").scrollIntoView({ behavior: "smooth", block: "center" });
           }
         });
@@ -485,7 +539,7 @@
       const row = document.createElement("div");
       row.className = "preview-row";
       const change = coin.price_change_percentage_24h;
-      row.innerHTML = `<span class="coin-identity">${coin.image ? `<img src="${escapeAttribute(coin.image)}" alt="" loading="lazy">` : '<span class="coin-logo coin-fallback">◈</span>'}<span><strong>${escapeHtml(coin.name)}</strong><small>${escapeHtml(coin.symbol.toUpperCase())}</small></span></span><strong class="preview-price">${money(coin.current_price, "USD", coin.current_price < 1 ? 6 : 2)}</strong><span class="preview-change ${change >= 0 ? "positive" : "negative"}">${Number.isFinite(change) ? `${change >= 0 ? "+" : ""}${change.toFixed(2)}%` : "—"}</span>`;
+      row.innerHTML = `<span class="coin-identity">${coin.image ? `<img src="${escapeAttribute(coin.image)}" alt="" loading="lazy">` : `<span class="coin-logo coin-fallback">${svgIcon("coin")}</span>`}<span><strong>${escapeHtml(coin.name)}</strong><small>${escapeHtml(coin.symbol.toUpperCase())}</small></span></span><strong class="preview-price">${money(coin.current_price, "USD", coin.current_price < 1 ? 6 : 2)}</strong><span class="preview-change ${change >= 0 ? "positive" : "negative"}">${Number.isFinite(change) ? `${change >= 0 ? "+" : ""}${change.toFixed(2)}%` : "—"}</span>`;
       container.append(row);
     });
   }
@@ -510,7 +564,7 @@
     if (total <= 1) return;
     const prev = document.createElement("button");
     prev.type = "button";
-    prev.textContent = "←";
+    prev.innerHTML = svgIcon("previous");
     prev.setAttribute("aria-label", "Previous page");
     prev.disabled = current <= 1;
     prev.addEventListener("click", () => onPage(current - 1));
@@ -528,7 +582,7 @@
     }
     const next = document.createElement("button");
     next.type = "button";
-    next.textContent = "→";
+    next.innerHTML = svgIcon("next");
     next.setAttribute("aria-label", "Next page");
     next.disabled = current >= total;
     next.addEventListener("click", () => onPage(current + 1));
@@ -558,7 +612,7 @@
         row.className = "fiat-row";
         row.tabIndex = 0;
         row.setAttribute("aria-label", `View ${asset.name} exchange rate details`);
-        row.innerHTML = `<td><span class="currency-cell"><span class="currency-flag">${escapeHtml(asset.icon)}</span><span><strong>${escapeHtml(asset.name)}</strong><small>${escapeHtml(asset.country)}</small></span></span></td><td><span class="code-pill">${escapeHtml(asset.code)}</span></td><td>${escapeHtml(asset.symbol)}</td><td>${Number.isFinite(asset.rateAgainstUsd) ? numberFormat(asset.rateAgainstUsd, asset.rateAgainstUsd < 1 ? 6 : 4) : "—"}</td><td>${dateLabel(asset.rateDate, { month: "short", day: "numeric", year: "numeric" })}</td><td><span class="text-link">Details →</span></td>`;
+        row.innerHTML = `<td><span class="currency-cell"><span class="currency-flag">${flagMarkup(asset.code, asset.country)}</span><span><strong>${escapeHtml(asset.name)}</strong><small>${escapeHtml(asset.country)}</small></span></span></td><td><span class="code-pill">${escapeHtml(asset.code)}</span></td><td>${escapeHtml(asset.symbol)}</td><td>${Number.isFinite(asset.rateAgainstUsd) ? numberFormat(asset.rateAgainstUsd, asset.rateAgainstUsd < 1 ? 6 : 4) : "—"}</td><td>${dateLabel(asset.rateDate, { month: "short", day: "numeric", year: "numeric" })}</td><td><span class="text-link">Details ${svgIcon("arrow")}</span></td>`;
         row.addEventListener("click", () => openCurrencyDetail("USD", asset.code));
         row.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") openCurrencyDetail("USD", asset.code); });
         body.append(row);
@@ -612,7 +666,7 @@
       row.className = "crypto-row";
       row.tabIndex = 0;
       row.setAttribute("aria-label", `View ${coin.name} market details`);
-      row.innerHTML = `<td>${coin.market_cap_rank || "—"}</td><td><span class="crypto-name-cell">${coin.image ? `<img src="${escapeAttribute(coin.image)}" alt="" loading="lazy">` : '<span class="coin-logo coin-fallback">◈</span>'}<span><strong>${escapeHtml(coin.name)}</strong><small>${escapeHtml(coin.symbol)}</small></span></span></td><td>${money(coin.current_price, "USD", coin.current_price < 0.01 ? 8 : coin.current_price < 1 ? 5 : 2)}</td><td class="${change >= 0 ? "positive" : "negative"}">${Number.isFinite(change) ? `${change >= 0 ? "+" : ""}${change.toFixed(2)}%` : "—"}</td><td>${compactMoney(coin.market_cap)}</td><td>${compactMoney(coin.total_volume)}</td>`;
+      row.innerHTML = `<td>${coin.market_cap_rank || "—"}</td><td><span class="crypto-name-cell">${coin.image ? `<img src="${escapeAttribute(coin.image)}" alt="" loading="lazy">` : `<span class="coin-logo coin-fallback">${svgIcon("coin")}</span>`}<span><strong>${escapeHtml(coin.name)}</strong><small>${escapeHtml(coin.symbol)}</small></span></span></td><td>${money(coin.current_price, "USD", coin.current_price < 0.01 ? 8 : coin.current_price < 1 ? 5 : 2)}</td><td class="${change >= 0 ? "positive" : "negative"}">${Number.isFinite(change) ? `${change >= 0 ? "+" : ""}${change.toFixed(2)}%` : "—"}</td><td>${compactMoney(coin.market_cap)}</td><td>${compactMoney(coin.total_volume)}</td>`;
       row.addEventListener("click", () => showCoinDetail(coin));
       row.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") showCoinDetail(coin); });
       body.append(row);
@@ -656,7 +710,7 @@
   function showCoinDetail(coin) {
     const backdrop = $("#pickerBackdrop");
     const dialog = $(".asset-picker", backdrop);
-    dialog.innerHTML = `<div class="picker-heading"><div><p class="section-kicker">CRYPTO MARKET DETAIL</p><h2 id="pickerTitle">${escapeHtml(coin.name)}</h2></div><button id="pickerClose" class="icon-close" type="button" aria-label="Close asset details">×</button></div><div class="coin-detail-modal"><span class="coin-identity modal-coin">${coin.image ? `<img src="${escapeAttribute(coin.image)}" alt="">` : '<span class="coin-logo coin-fallback">◈</span>'}<span><strong>${escapeHtml(coin.name)}</strong><small>${escapeHtml(coin.symbol.toUpperCase())} · Rank ${coin.market_cap_rank || "—"}</small></span></span><strong class="modal-coin-price">${escapeHtml(formatCryptoPrice(coin.current_price))}</strong><span class="modal-coin-change ${coin.price_change_percentage_24h >= 0 ? "positive" : "negative"}">${Number.isFinite(coin.price_change_percentage_24h) ? `${coin.price_change_percentage_24h >= 0 ? "+" : ""}${coin.price_change_percentage_24h.toFixed(2)}% in 24 hours` : "24-hour change unavailable"}</span><div class="coin-modal-stats"><div><span>Market capitalization</span><strong>${escapeHtml(compactMoney(coin.market_cap))}</strong></div><div><span>24-hour volume</span><strong>${escapeHtml(compactMoney(coin.total_volume))}</strong></div><div><span>Last updated</span><strong>${escapeHtml(new Date(coin.last_updated).toLocaleString())}</strong></div></div><button class="button button-primary modal-convert" id="modalConvert">Convert ${escapeHtml(coin.symbol.toUpperCase())} <span>→</span></button></div>`;
+    dialog.innerHTML = `<div class="picker-heading"><div><p class="section-kicker">CRYPTO MARKET DETAIL</p><h2 id="pickerTitle">${escapeHtml(coin.name)}</h2></div><button id="pickerClose" class="icon-close" type="button" aria-label="Close asset details">${svgIcon("close")}</button></div><div class="coin-detail-modal"><span class="coin-identity modal-coin">${coin.image ? `<img src="${escapeAttribute(coin.image)}" alt="">` : `<span class="coin-logo coin-fallback">${svgIcon("coin")}</span>`}<span><strong>${escapeHtml(coin.name)}</strong><small>${escapeHtml(coin.symbol.toUpperCase())} · Rank ${coin.market_cap_rank || "—"}</small></span></span><strong class="modal-coin-price">${escapeHtml(formatCryptoPrice(coin.current_price))}</strong><span class="modal-coin-change ${coin.price_change_percentage_24h >= 0 ? "positive" : "negative"}">${Number.isFinite(coin.price_change_percentage_24h) ? `${coin.price_change_percentage_24h >= 0 ? "+" : ""}${coin.price_change_percentage_24h.toFixed(2)}% in 24 hours` : "24-hour change unavailable"}</span><div class="coin-modal-stats"><div><span>Market capitalization</span><strong>${escapeHtml(compactMoney(coin.market_cap))}</strong></div><div><span>24-hour volume</span><strong>${escapeHtml(compactMoney(coin.total_volume))}</strong></div><div><span>Last updated</span><strong>${escapeHtml(new Date(coin.last_updated).toLocaleString())}</strong></div></div><button class="button button-primary modal-convert" id="modalConvert">Convert ${escapeHtml(coin.symbol.toUpperCase())} ${svgIcon("arrow")}</button></div>`;
     backdrop.hidden = false;
     document.body.classList.add("modal-open");
     $("#pickerClose").addEventListener("click", closePicker);
@@ -665,10 +719,10 @@
       state.to = state.currencies.find(item => item.code === "USD") || state.to;
       state.assetFilter = "all";
       updateConverterLabels();
+      clearConversionResult();
       closePicker();
       if (location.hash !== "#home") location.hash = "home";
       else navigate("home");
-      convert();
       $("#converter").scrollIntoView({ behavior: "smooth", block: "center" });
     });
   }
@@ -969,13 +1023,11 @@
     $("#swapButton").addEventListener("click", () => {
       [state.from, state.to] = [state.to, state.from];
       updateConverterLabels();
-      convert();
+      clearConversionResult();
     });
     $("#convertButton").addEventListener("click", convert);
-    let amountTimer;
     $("#amountInput").addEventListener("input", () => {
-      clearTimeout(amountTimer);
-      amountTimer = setTimeout(convert, 160);
+      clearConversionResult();
     });
     $$(".asset-tab").forEach(button => button.addEventListener("click", () => {
       state.assetFilter = button.dataset.asset;
@@ -1015,7 +1067,6 @@
     handleRoute();
 
     loadCurrencies().then(() => {
-      convert();
       renderPopularPairs();
       if (state.currentPage === "currencies") renderFiatPage();
       if (state.currentPage === "history") updateHistory();
