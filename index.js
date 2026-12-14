@@ -81,6 +81,7 @@
     coins: [],
     from: null,
     to: null,
+    conversionSide: "from",
     pickerSide: "from",
     pickerFilter: "all",
     assetFilter: "all",
@@ -299,7 +300,26 @@
       text($(`#${side}Code`), asset.code);
       text($(`#${side}Name`), asset.name);
     }
-    text($("#amountPrefix"), state.from?.type === "fiat" ? state.from.symbol : "CRYPTO");
+    text($("#amountPrefix"), state.from?.type === "fiat" ? state.from.symbol : "");
+    text($("#amountSuffix"), state.from?.type === "crypto" ? state.from.code : "");
+    text($("#convertedPrefix"), state.to?.type === "fiat" ? state.to.symbol : "");
+    text($("#convertedSuffix"), state.to?.type === "crypto" ? state.to.code : "");
+    $("#amountInput").setAttribute("aria-label", state.from ? `Amount in ${state.from.code}` : "Amount to convert");
+    $("#convertedInput").setAttribute("aria-label", state.to ? `Amount in ${state.to.code}` : "Amount to convert");
+  }
+
+  function amountInputFor(side) {
+    return side === "to" ? $("#convertedInput") : $("#amountInput");
+  }
+
+  function resizeAmountInput(input = $("#amountInput")) {
+    input.style.width = `${Math.max(2, input.value.length + 0.5)}ch`;
+  }
+
+  function setConversionLoading(loading) {
+    const button = $("#convertButton");
+    button.disabled = loading;
+    text($("span", button), loading ? "Converting…" : "Get exchange rate");
   }
 
   function setConverterError(message) {
@@ -311,41 +331,32 @@
   function clearConversionResult() {
     state.conversionRequest++;
     setConverterError("");
-    $("#resultValue").classList.remove("result-loading");
-    text($("#resultLabel"), "Your conversion");
-    text($("#resultValue"), "Ready when you are");
-    text($("#rateLine"), "Choose your amount and assets, then get the exchange rate.");
-    text($("#updatedAt"), "Rates update when you convert");
-    text($("#rateSource"), "Fiat: ExchangeRate-API · Crypto: CoinGecko");
+    setConversionLoading(false);
+    const resultInput = amountInputFor(state.conversionSide === "from" ? "to" : "from");
+    resultInput.value = "";
+    resizeAmountInput(resultInput);
   }
 
   async function convert() {
     if (!state.from || !state.to) return;
     const requestId = ++state.conversionRequest;
-    const amount = Number($("#amountInput").value);
-    const error = $("#converterError");
+    const sourceInput = amountInputFor(state.conversionSide);
+    const resultInput = amountInputFor(state.conversionSide === "from" ? "to" : "from");
+    const amount = Number(sourceInput.value);
     setConverterError("");
-    text($("#resultLabel"), `${Number.isFinite(amount) ? numberFormat(amount, 8) : "—"} ${state.from.code} converts to`);
-    text($("#resultValue"), "Loading…");
-    $("#resultValue").classList.add("result-loading");
-    text($("#rateLine"), "Getting the latest available rate…");
-    $("#updatedAt").innerHTML = `${svgIcon("clock")} Fetching latest available rate`;
+    setConversionLoading(true);
     try {
-      if (!Number.isFinite(amount) || amount < 0) throw new Error("Enter a valid amount greater than or equal to zero.");
-      const from = state.from;
-      const to = state.to;
+      if (!sourceInput.value.trim() || !Number.isFinite(amount) || amount < 0) {
+        throw new Error("Enter a valid amount greater than or equal to zero.");
+      }
+      const from = state.conversionSide === "from" ? state.from : state.to;
+      const to = state.conversionSide === "from" ? state.to : state.from;
       let rate;
-      let date;
-      let source;
       if (from.type === "fiat" && to.type === "fiat" && from.code === to.code) {
         rate = 1;
-        date = "No provider request needed";
-        source = "Identity conversion";
       } else if (from.type === "fiat" && to.type === "fiat") {
         const result = await getFiatRate(from.code, to.code);
         rate = result.rate;
-        date = result.date;
-        source = "ExchangeRate-API · open access";
       } else {
         if (!state.coins.length) await loadCoins();
         const fromCoin = from.type === "crypto" ? (from.coin || state.coins.find(coin => coin.id === from.id)) : null;
@@ -355,40 +366,29 @@
         }
         let usdToFrom = 1;
         let usdToTo = 1;
-        let fiatDate = "";
         if (from.type === "fiat" && from.code !== "USD") {
           const result = await getFiatRate("USD", from.code);
           usdToFrom = result.rate;
-          fiatDate = result.date;
         }
         if (to.type === "fiat" && to.code !== "USD") {
           const result = await getFiatRate("USD", to.code);
           usdToTo = result.rate;
-          fiatDate = result.date;
         }
         const fromUsdPrice = fromCoin ? fromCoin.current_price : 1 / usdToFrom;
         const toUsdPrice = toCoin ? toCoin.current_price : 1 / usdToTo;
         rate = fromUsdPrice / toUsdPrice;
-        date = [fromCoin?.last_updated, toCoin?.last_updated].filter(Boolean).map(value => new Date(value).toLocaleString()).join(" · ") || fiatDate;
-        if (from.type === "fiat" || to.type === "fiat") date = `${fiatDate || "Latest available"}${fromCoin?.last_updated ? ` · CoinGecko ${new Date(fromCoin.last_updated).toLocaleString()}` : ""}${toCoin?.last_updated ? ` · CoinGecko ${new Date(toCoin.last_updated).toLocaleString()}` : ""}`;
-        source = "CoinGecko market price" + (from.type === "fiat" || to.type === "fiat" ? " · ExchangeRate-API FX" : "");
       }
       if (requestId !== state.conversionRequest) return;
       if (!Number.isFinite(rate) || rate <= 0) throw new Error("A valid conversion rate is not available for this pair.");
       const value = amount * rate;
       const precision = to.type === "crypto" ? (Math.abs(value) < 0.0001 ? 10 : 8) : (Math.abs(value) < 1 ? 6 : 2);
-      text($("#resultValue"), `${numberFormat(value, precision)} ${to.code}`);
-      $("#resultValue").classList.remove("result-loading");
-      text($("#rateLine"), `1 ${from.code} = ${numberFormat(rate, to.type === "crypto" ? 8 : 6)} ${to.code}`);
-      text($("#updatedAt"), date === "No provider request needed" ? date : `Provider update: ${date || "not supplied"}`);
-      text($("#rateSource"), source);
+      resultInput.value = value < 1e21 ? value.toFixed(precision) : value.toString();
+      resizeAmountInput(resultInput);
     } catch (errorValue) {
       if (requestId !== state.conversionRequest) return;
-      $("#resultValue").classList.remove("result-loading");
-      text($("#resultValue"), "Rate unavailable");
-      text($("#rateLine"), "No live value is shown until the provider responds.");
-      text($("#updatedAt"), "Could not update");
       setConverterError(errorValue instanceof Error ? errorValue.message : "The exchange-rate request failed.");
+    } finally {
+      if (requestId === state.conversionRequest) setConversionLoading(false);
     }
   }
 
@@ -516,6 +516,7 @@
           if (from && to) {
             state.from = from;
             state.to = to;
+            state.conversionSide = "from";
             updateConverterLabels();
             clearConversionResult();
             navigate("home");
@@ -717,6 +718,7 @@
     $("#modalConvert").addEventListener("click", () => {
       state.from = coinAsset(coin);
       state.to = state.currencies.find(item => item.code === "USD") || state.to;
+      state.conversionSide = "from";
       state.assetFilter = "all";
       updateConverterLabels();
       clearConversionResult();
@@ -836,10 +838,6 @@
     const requestId = ++state.historyRequest;
     text($("#historyPairLabel"), `${base} / ${target}`);
     $("#historyChart").innerHTML = '<div class="chart-placeholder"><span class="mini-spinner"></span> Loading historical rates…</div>';
-    if (period === "unavailable") {
-      $("#historyChart").innerHTML = '<div class="chart-placeholder">Intraday reference data is not available from this provider.</div>';
-      return;
-    }
     try {
       const end = new Date();
       let start;
@@ -870,7 +868,7 @@
       updateHistoryStats(stats);
     } catch (error) {
       if (requestId !== state.historyRequest) return;
-      $("#historyChart").innerHTML = `<div class="chart-placeholder">${escapeHtml(error.message)} Historical data is not fabricated.</div>`;
+      $("#historyChart").innerHTML = `<div class="chart-placeholder">${escapeHtml(error.message)}</div>`;
       text($("#historyLatest"), "Unavailable");
       text($("#historyChange"), "Try a different pair or period.");
       ["historyHigh", "historyLow", "historyAverage", "historyOpen"].forEach(id => text($(`#${id}`), "—"));
@@ -1018,15 +1016,31 @@
   }
 
   function init() {
+    resizeAmountInput();
+    resizeAmountInput($("#convertedInput"));
     $("#fromSelect").addEventListener("click", () => openPicker("from"));
     $("#toSelect").addEventListener("click", () => openPicker("to"));
     $("#swapButton").addEventListener("click", () => {
+      const fromAmount = $("#amountInput").value;
+      const toAmount = $("#convertedInput").value;
       [state.from, state.to] = [state.to, state.from];
+      $("#amountInput").value = toAmount;
+      $("#convertedInput").value = fromAmount;
+      state.conversionSide = state.conversionSide === "from" ? "to" : "from";
+      resizeAmountInput();
+      resizeAmountInput($("#convertedInput"));
       updateConverterLabels();
       clearConversionResult();
     });
     $("#convertButton").addEventListener("click", convert);
     $("#amountInput").addEventListener("input", () => {
+      state.conversionSide = "from";
+      resizeAmountInput();
+      clearConversionResult();
+    });
+    $("#convertedInput").addEventListener("input", () => {
+      state.conversionSide = "to";
+      resizeAmountInput($("#convertedInput"));
       clearConversionResult();
     });
     $$(".asset-tab").forEach(button => button.addEventListener("click", () => {
@@ -1077,8 +1091,6 @@
       }
     }).catch(error => {
       setConverterError(error.message);
-      text($("#resultValue"), "Rates unavailable");
-      text($("#rateLine"), "Check your connection and try again.");
       $("#popularPairs").innerHTML = `<div class="pair-loading">${escapeHtml(error.message)}</div>`;
     });
     loadCoins().catch(error => {
