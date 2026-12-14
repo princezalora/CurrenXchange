@@ -4,6 +4,14 @@
   const FRANKFURTER = "https://api.frankfurter.dev/v1";
   const FX_PROVIDER = "https://open.er-api.com/v6/latest/USD";
   const COINGECKO = "https://api.coingecko.com/api/v3";
+  const CALENDAR_API = "https://nfs.faireconomy.media/ff_calendar_thisweek.json";
+  const NEWS_FEEDS = [
+    { name: "European Central Bank", url: "https://www.ecb.europa.eu/rss/press.html", filter: true },
+    { name: "Federal Reserve", url: "https://www.federalreserve.gov/feeds/press_monetary.xml", filter: false },
+    { name: "Bank of England", url: "https://www.bankofengland.co.uk/rss/news", filter: true }
+  ];
+  const CHART_CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD", "CNY", "SEK", "NOK"];
+  const GLOBAL_RATE_CODES = ["EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "CNY", "INR", "NGN", "ZAR", "BRL", "MXN"];
   const cache = new Map();
   const CACHE_TTL = 5 * 60 * 1000;
   const COIN_TTL = 90 * 1000;
@@ -70,10 +78,6 @@
     XPF: ["PF", "French Pacific"], XDR: ["UN", "International Monetary Fund"], YER: ["YE", "Yemen"], ZAR: ["ZA", "South Africa"],
     ZMW: ["ZM", "Zambia"], ZWG: ["ZW", "Zimbabwe"], ZWL: ["ZW", "Zimbabwe"]
   };
-  const majorPairs = [
-    ["EUR", "USD"], ["GBP", "USD"], ["USD", "JPY"], ["USD", "CHF"], ["AUD", "USD"],
-    ["USD", "CAD"], ["USD", "NGN"], ["EUR", "GBP"], ["USD", "CNY"], ["USD", "ZAR"]
-  ];
   const state = {
     currencies: [],
     fxPayload: null,
@@ -85,7 +89,6 @@
     pickerSide: "from",
     pickerFilter: "all",
     assetFilter: "all",
-    currentPage: "home",
     fiatPage: 1,
     cryptoPage: 1,
     fiatSearch: "",
@@ -93,7 +96,10 @@
     fiatSort: "name",
     cryptoSort: "market_cap_desc",
     conversionRequest: 0,
+    conversionTimer: null,
     historyRequest: 0,
+    chartRequest: 0,
+    chartDays: 30,
     detailRequest: 0,
     detailBase: "USD",
     detailTarget: "EUR"
@@ -132,12 +138,40 @@
     let response;
     try {
       response = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } });
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new Error("The data provider took too long to respond. Please try again.");
+      }
+      throw error;
     } finally {
       clearTimeout(timeout);
     }
     if (!response.ok) throw new Error(`Data provider returned ${response.status}. Please try again shortly.`);
     const data = await response.json();
     if (!data || typeof data !== "object") throw new Error("The data provider returned an unexpected response.");
+    cache.set(url, { data, time: Date.now() });
+    return data;
+  }
+
+  async function getText(url, ttl = CACHE_TTL) {
+    const saved = cache.get(url);
+    if (saved && Date.now() - saved.time < ttl) return saved.data;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    let response;
+    try {
+      response = await fetch(url, { signal: controller.signal, headers: { Accept: "application/rss+xml, application/xml, text/xml;q=0.9" } });
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new Error("The news source took too long to respond. Please try again.");
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (!response.ok) throw new Error(`News source returned ${response.status}. Please try again shortly.`);
+    const data = await response.text();
+    if (!data.trim()) throw new Error("The news source returned an empty feed.");
     cache.set(url, { data, time: Date.now() });
     return data;
   }
@@ -192,7 +226,12 @@
 
   function currencySymbol(code) {
     try {
-      const parts = new Intl.NumberFormat("en", { style: "currency", currency: code, maximumFractionDigits: 0 }).formatToParts(0);
+      const parts = new Intl.NumberFormat("en", {
+        style: "currency",
+        currency: code,
+        currencyDisplay: "narrowSymbol",
+        maximumFractionDigits: 0
+      }).formatToParts(0);
       return parts.find(part => part.type === "currency")?.value || code;
     } catch {
       return code;
@@ -220,7 +259,6 @@
     state.from = state.from || state.currencies.find(item => item.code === "USD");
     state.to = state.to || state.currencies.find(item => item.code === "EUR") || state.currencies[0];
     updateConverterLabels();
-    populateCurrencySelects();
     return state.currencies;
   }
 
@@ -230,8 +268,7 @@
     if (!Array.isArray(payload)) throw new Error("The crypto provider returned an invalid market list.");
     if (page === 1) state.coins = payload.filter(coin => coin && typeof coin.id === "string" && typeof coin.symbol === "string" && Number.isFinite(coin.current_price));
     else state.coins = state.coins.concat(payload.filter(coin => coin && typeof coin.id === "string" && typeof coin.symbol === "string" && Number.isFinite(coin.current_price)));
-    renderCryptoPage();
-    renderCryptoPreview();
+    state.coinError = "";
     renderPicker();
     return state.coins;
   }
@@ -265,7 +302,7 @@
     return state.historicalCodes;
   }
 
-  async function getFxSeries(base, targets, start, end) {
+  async function getFxSeries(base, targets, start, end, ttl = CACHE_TTL) {
     const supported = await loadHistoricalCodes();
     const missing = [base, ...targets].filter(code => !supported.includes(code));
     if (missing.length) {
@@ -274,7 +311,7 @@
     const uniqueTargets = Array.from(new Set(targets.filter(code => code !== base)));
     const params = new URLSearchParams({ base });
     if (uniqueTargets.length) params.set("symbols", uniqueTargets.join(","));
-    const payload = await getJson(`${FRANKFURTER}/${encodeURIComponent(start)}..${encodeURIComponent(end)}?${params}`);
+    const payload = await getJson(`${FRANKFURTER}/${encodeURIComponent(start)}..${encodeURIComponent(end)}?${params}`, ttl);
     if (!payload || !payload.rates || typeof payload.rates !== "object") {
       throw new Error("The provider did not return historical rates for this period.");
     }
@@ -332,9 +369,24 @@
     state.conversionRequest++;
     setConverterError("");
     setConversionLoading(false);
+    $("#conversionSummary").hidden = true;
+    text($("#conversionSummaryRate"), "");
     const resultInput = amountInputFor(state.conversionSide === "from" ? "to" : "from");
     resultInput.value = "";
     resizeAmountInput(resultInput);
+    scheduleConversion();
+  }
+
+  function scheduleConversion() {
+    if (state.conversionTimer !== null) clearTimeout(state.conversionTimer);
+    state.conversionTimer = null;
+    const sourceInput = amountInputFor(state.conversionSide);
+    const amount = Number(sourceInput.value);
+    if (!sourceInput.value.trim() || !Number.isFinite(amount) || amount < 0) return;
+    state.conversionTimer = setTimeout(() => {
+      state.conversionTimer = null;
+      convert();
+    }, 350);
   }
 
   async function convert() {
@@ -344,6 +396,8 @@
     const resultInput = amountInputFor(state.conversionSide === "from" ? "to" : "from");
     const amount = Number(sourceInput.value);
     setConverterError("");
+    $("#conversionSummary").hidden = true;
+    text($("#conversionSummaryRate"), "");
     setConversionLoading(true);
     try {
       if (!sourceInput.value.trim() || !Number.isFinite(amount) || amount < 0) {
@@ -381,9 +435,12 @@
       if (requestId !== state.conversionRequest) return;
       if (!Number.isFinite(rate) || rate <= 0) throw new Error("A valid conversion rate is not available for this pair.");
       const value = amount * rate;
-      const precision = to.type === "crypto" ? (Math.abs(value) < 0.0001 ? 10 : 8) : (Math.abs(value) < 1 ? 6 : 2);
+      const precision = to.type === "crypto" ? (Math.abs(value) < 0.0001 ? 10 : 8) : 2;
       resultInput.value = value < 1e21 ? value.toFixed(precision) : value.toString();
       resizeAmountInput(resultInput);
+      const ratePrecision = rate < 0.0001 ? 10 : rate < 1 ? 6 : 4;
+      text($("#conversionSummaryRate"), `1 ${from.code} = ${numberFormat(rate, ratePrecision)} ${to.code}`);
+      $("#conversionSummary").hidden = false;
     } catch (errorValue) {
       if (requestId !== state.conversionRequest) return;
       setConverterError(errorValue instanceof Error ? errorValue.message : "The exchange-rate request failed.");
@@ -444,7 +501,7 @@
     if (!assets.length) {
       const empty = document.createElement("div");
       empty.className = "picker-empty";
-      empty.textContent = state.coins.length ? "No matching assets found." : "No matching currencies. Crypto market list is still loading.";
+      empty.textContent = state.coinError || (state.coins.length ? "No matching assets found." : "No matching currencies. Crypto market list is still loading.");
       list.append(empty);
       return;
     }
@@ -463,71 +520,6 @@
       });
       list.append(option);
     });
-  }
-
-  function pairFlag(code) {
-    return flagMarkup(code);
-  }
-
-  async function renderPopularPairs() {
-    const container = $("#popularPairs");
-    if (!container) return;
-    container.innerHTML = '<div class="pair-loading"><span class="mini-spinner"></span> Loading current reference rates…</div>';
-    try {
-      const allCodes = Array.from(new Set(majorPairs.flat()));
-      const today = new Date();
-      const end = today.toISOString().slice(0, 10);
-      const startDate = new Date(today.getTime() - 10 * 86400000).toISOString().slice(0, 10);
-      const currentRates = await loadUsdRates();
-      let historicalCodes = [];
-      let history = { rates: {} };
-      let historyUnavailable = false;
-      try {
-        historicalCodes = await loadHistoricalCodes();
-        const supportedCodes = allCodes.filter(code => code !== "USD" && historicalCodes.includes(code));
-        if (supportedCodes.length) history = await getFxSeries("USD", supportedCodes, startDate, end);
-      } catch (error) {
-        historyUnavailable = error instanceof Error;
-        historicalCodes = [];
-        history = { rates: {} };
-      }
-      const dates = Object.keys(history.rates).sort();
-      const latestDate = dates[dates.length - 1];
-      const previousDate = dates.length > 1 ? dates[dates.length - 2] : null;
-      const latestRates = history.rates[latestDate] || {};
-      const previousRates = previousDate ? history.rates[previousDate] : {};
-      container.replaceChildren();
-      majorPairs.forEach(([base, target]) => {
-        const baseLatest = base === "USD" ? 1 : currentRates.rates[base];
-        const targetLatest = target === "USD" ? 1 : currentRates.rates[target];
-        const basePrevious = base === "USD" ? 1 : previousRates[base];
-        const targetPrevious = target === "USD" ? 1 : previousRates[target];
-        const current = Number.isFinite(baseLatest) && Number.isFinite(targetLatest) ? targetLatest / baseLatest : NaN;
-        const previous = historicalCodes.includes(base) && historicalCodes.includes(target) && Number.isFinite(basePrevious) && Number.isFinite(targetPrevious) ? targetPrevious / basePrevious : NaN;
-        const change = Number.isFinite(previous) && previous ? ((current - previous) / previous) * 100 : null;
-        const card = document.createElement("button");
-        card.className = "pair-card";
-        card.type = "button";
-        card.setAttribute("aria-label", `Convert ${base} to ${target}`);
-        card.innerHTML = `<span class="pair-title"><span class="pair-flags">${pairFlag(base)} ${pairFlag(target)}</span>${base} / ${target}</span><strong class="pair-rate">${Number.isFinite(current) ? numberFormat(current, current < 1 ? 5 : 4) : "—"}</strong><span class="pair-change ${change === null ? "" : change >= 0 ? "positive" : "negative"}">${change === null ? (historyUnavailable ? "Historical data unavailable" : "Historical change unavailable") : `${svgIcon(change >= 0 ? "trendUp" : "trendDown", "icon trend-icon")} ${Math.abs(change).toFixed(2)}%`}</span><span class="pair-updated">${currentRates.time_last_update_utc ? `Updated ${dateLabel(currentRates.time_last_update_utc, { month: "short", day: "numeric", year: "numeric" })}` : "Rate unavailable"}</span>`;
-        card.addEventListener("click", () => {
-          const from = state.currencies.find(item => item.code === base);
-          const to = state.currencies.find(item => item.code === target);
-          if (from && to) {
-            state.from = from;
-            state.to = to;
-            state.conversionSide = "from";
-            updateConverterLabels();
-            clearConversionResult();
-            navigate("home");
-            $("#converter").scrollIntoView({ behavior: "smooth", block: "center" });
-          }
-        });
-        container.append(card);
-      });
-    } catch (error) {
-      container.innerHTML = `<div class="pair-loading">${escapeHtml(error.message)} Popular pair rates will appear when the provider is available.</div>`;
-    }
   }
 
   function renderCryptoPreview() {
@@ -887,18 +879,6 @@
     text($("#historyOpen"), numberFormat(stats.first, 6));
   }
 
-  async function openCurrencyDetail(base, target) {
-    state.detailBase = base;
-    state.detailTarget = target;
-    const route = `#detail/${encodeURIComponent(base)}/${encodeURIComponent(target)}`;
-    if (location.hash !== route) location.hash = route;
-    else navigate("detail");
-    if (!state.currencies.length) await loadCurrencies();
-    $("#detailBase").value = base;
-    $("#detailTarget").value = target;
-    await updateDetail();
-  }
-
   async function updateDetail() {
     const requestId = ++state.detailRequest;
     const base = $("#detailBase").value;
@@ -961,58 +941,343 @@
     }
   }
 
-  function navigate(page) {
-    const allowed = ["home", "currencies", "crypto", "history", "detail"];
-    const destination = allowed.includes(page) ? page : "home";
-    state.currentPage = destination;
-    $$("[data-view]").forEach(view => { view.hidden = view.dataset.view !== destination; });
-    $$("[data-page]").forEach(link => {
-      const current = link.dataset.page === destination || (destination === "detail" && link.dataset.page === "currencies");
-      link.toggleAttribute("aria-current", current);
-      if (current) link.setAttribute("aria-current", "page");
-      else link.removeAttribute("aria-current");
-    });
-    $("#mainNav").classList.remove("open");
-    $("#menuToggle").setAttribute("aria-expanded", "false");
-    const titles = {
-      home: "CurrenXchange — Global currency & crypto rates",
-      currencies: "All currencies — CurrenXchange",
-      crypto: "Crypto markets — CurrenXchange",
-      history: "Historical exchange rates — CurrenXchange",
-      detail: `${state.detailBase} / ${state.detailTarget} exchange rate — CurrenXchange`
-    };
-    document.title = titles[destination];
-    const description = destination === "home"
-      ? "Convert world currencies and cryptocurrencies, explore live exchange rates, and track historical market movements with CurrenXchange."
-      : `Explore ${destination === "detail" ? `${state.detailBase} to ${state.detailTarget} exchange rate details` : destination === "crypto" ? "live cryptocurrency market prices" : destination === "history" ? "historical currency exchange rates" : "world currency reference rates"} with CurrenXchange.`;
-    $('meta[name="description"]').setAttribute("content", description);
-    if (destination === "currencies") renderFiatPage();
-    if (destination === "crypto") {
-      if (state.coins.length) renderCryptoPage();
-      else loadCoins().catch(error => { $("#cryptoTable").innerHTML = `<tr><td colspan="6" class="loading-cell">${escapeHtml(error.message)}</td></tr>`; });
-    }
-    if (destination === "history") updateHistory();
-    if (destination === "detail" && state.currencies.length) {
-      $("#detailBase").value = state.detailBase;
-      $("#detailTarget").value = state.detailTarget;
-      updateDetail();
-    }
-    window.scrollTo({ top: 0, behavior: "smooth" });
+  function timestampLabel(value, timeZone = "UTC") {
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return "Timestamp unavailable";
+    const formatted = new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone
+    }).format(date);
+    return timeZone === "UTC" ? `${formatted} UTC` : formatted;
   }
 
-  function handleRoute() {
-    const parts = (location.hash.slice(1) || "home").split("/");
-    if (parts[0] === "detail") {
-      const base = parts[1] ? parts[1].toUpperCase() : "";
-      const target = parts[2] ? parts[2].toUpperCase() : "";
-      if (/^[A-Z]{3}$/.test(base) && /^[A-Z]{3}$/.test(target)) {
-        state.detailBase = base;
-        state.detailTarget = target;
+  function savePersistentData(key, data, savedAt) {
+    try {
+      localStorage.setItem(`currenxchange:${key}`, JSON.stringify({ data, savedAt: savedAt.toISOString() }));
+    } catch (error) {
+      console.warn(`Could not cache ${key} data for offline use.`, error);
+    }
+  }
+
+  function readPersistentData(key, maxAge) {
+    try {
+      const raw = localStorage.getItem(`currenxchange:${key}`);
+      if (!raw) return null;
+      const saved = JSON.parse(raw);
+      const savedAt = new Date(saved.savedAt);
+      if (!Array.isArray(saved.data) || Number.isNaN(savedAt.getTime()) || Date.now() - savedAt.getTime() > maxAge) {
+        console.warn(`Ignoring invalid or expired cached ${key} data.`);
+        return null;
       }
-      navigate("detail");
+      return { data: saved.data, savedAt };
+    } catch (error) {
+      console.warn(`Could not read cached ${key} data.`, error);
+      return null;
+    }
+  }
+
+  function safeExternalUrl(value) {
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function renderCurrencyDirectory() {
+    const body = $("#directoryRows");
+    if (!body || !state.currencies.length) return;
+    const query = $("#directorySearch").value.trim().toLowerCase();
+    const currencies = state.currencies.filter(asset =>
+      `${asset.code} ${asset.name} ${asset.symbol} ${asset.country}`.toLowerCase().includes(query)
+    );
+    body.replaceChildren();
+    if (!currencies.length) {
+      const empty = document.createElement("li");
+      empty.className = "directory-empty";
+      empty.textContent = "No currencies match your search.";
+      body.append(empty);
+    } else {
+      currencies.forEach(asset => {
+        const item = document.createElement("li");
+        item.className = "directory-item";
+        item.innerHTML = `<span class="directory-item-flag">${flagMarkup(asset.code, asset.country)}</span><span class="directory-item-name"><strong>${escapeHtml(asset.name)}</strong><small>${escapeHtml(asset.code)} · ${escapeHtml(asset.symbol)}</small></span><span class="directory-item-country">${escapeHtml(asset.country)}</span>`;
+        body.append(item);
+      });
+    }
+    const providerDate = state.fxPayload?.time_last_update_utc;
+    text($("#directoryCount"), `${currencies.length} of ${state.currencies.length} covered currencies${providerDate ? ` · Rates updated ${timestampLabel(providerDate)}` : ""}`);
+    text($("#directorySummaryCount"), `${state.currencies.length} currencies`);
+  }
+
+  function populateGlobalBase() {
+    const select = $("#globalBase");
+    if (!select || !state.currencies.length) return;
+    const previous = select.value || "USD";
+    select.replaceChildren();
+    state.currencies.forEach(asset => {
+      const option = document.createElement("option");
+      option.value = asset.code;
+      option.textContent = `${asset.code} — ${asset.name}`;
+      select.append(option);
+    });
+    select.value = state.currencies.some(asset => asset.code === previous) ? previous : "USD";
+  }
+
+  function renderGlobalRates() {
+    const body = $("#globalRatesRows");
+    const payload = state.fxPayload;
+    if (!body || !payload || !state.currencies.length) return;
+    const base = $("#globalBase").value || "USD";
+    const basePerUsd = base === "USD" ? 1 : payload.rates[base];
+    if (!Number.isFinite(basePerUsd) || basePerUsd <= 0) {
+      body.innerHTML = `<li class="feed-message error">${escapeHtml(`No current reference rate is available for ${base}.`)}</li>`;
       return;
     }
-    navigate(parts[0]);
+    text($("#globalBaseHeading"), base);
+    const assetByCode = new Map(state.currencies.map(asset => [asset.code, asset]));
+    const rows = GLOBAL_RATE_CODES
+      .filter(code => code !== base && assetByCode.has(code) && Number.isFinite(payload.rates[code]))
+      .map(code => {
+        const asset = assetByCode.get(code);
+        const rate = payload.rates[code] / basePerUsd;
+        const precision = rate >= 100 ? 2 : rate >= 1 ? 4 : 6;
+        return `<li class="global-rate-item"><span class="global-rate-identity"><span class="currency-flag">${flagMarkup(code, asset.country)}</span><span class="global-rate-name"><strong>${escapeHtml(asset.name)}</strong><small>${escapeHtml(code)} · ${escapeHtml(asset.country)}</small></span></span><strong class="global-rate-value">${numberFormat(rate, precision)} ${escapeHtml(code)}</strong></li>`;
+      });
+    body.innerHTML = rows.length ? rows.join("") : '<li class="feed-message">No cross-rates are available for this selection.</li>';
+    text($("#globalRatesUpdated"), `Provider snapshot: ${timestampLabel(payload.time_last_update_utc)}`);
+  }
+
+  function populateChartCurrencies() {
+    const supported = CHART_CURRENCIES.filter(code => state.historicalCodes.includes(code));
+    if (!supported.includes("USD") || !supported.includes("EUR")) {
+      throw new Error("The historical provider does not currently support the default USD/EUR chart pair.");
+    }
+    for (const [id, preferred] of [["chartBase", "USD"], ["chartTarget", "EUR"]]) {
+      const select = $(`#${id}`);
+      const previous = select.value || preferred;
+      select.replaceChildren();
+      supported.forEach(code => {
+        const asset = state.currencies.find(item => item.code === code);
+        const option = document.createElement("option");
+        option.value = code;
+        option.textContent = `${code} — ${asset?.name || code}`;
+        select.append(option);
+      });
+      select.value = supported.includes(previous) ? previous : supported.includes(preferred) ? preferred : supported[0];
+    }
+  }
+
+  async function updateRateChart() {
+    const requestId = ++state.chartRequest;
+    const chart = $("#rateChart");
+    const base = $("#chartBase").value;
+    const target = $("#chartTarget").value;
+    if (!base || !target) return;
+    if (base === target) {
+      chart.innerHTML = '<div class="chart-placeholder">Select two different currencies to compare their history.</div>';
+      text($("#chartLatestRate"), "—");
+      text($("#chartChange"), "A currency compared with itself has no useful movement series.");
+      text($("#chartUpdate"), "No chart generated");
+      return;
+    }
+    chart.innerHTML = '<div class="chart-placeholder"><span class="mini-spinner"></span> Loading daily reference observations…</div>';
+    text($("#chartUpdate"), "Requesting historical observations…");
+    try {
+      const end = new Date();
+      const start = addDays(end, -state.chartDays);
+      const payload = await getFxSeries(base, [target], isoDay(start), isoDay(end), 0);
+      if (requestId !== state.chartRequest) return;
+      const points = normalizeHistory(payload, target);
+      if (!points.length) throw new Error("No published observations were returned for this pair and period.");
+      const stats = chartDraw(chart, points, base, target);
+      const latest = points[points.length - 1];
+      const ratePrecision = latest.value < 0.0001 ? 10 : latest.value < 1 ? 6 : 4;
+      const change = stats.first ? ((stats.last - stats.first) / stats.first) * 100 : 0;
+      text($("#chartLatestRate"), `1 ${base} = ${numberFormat(latest.value, ratePrecision)} ${target}`);
+      text($("#chartChange"), `Period movement: ${change >= 0 ? "+" : ""}${change.toFixed(2)}% · latest observation ${dateLabel(latest.date)}`);
+      $("#chartChange").className = change >= 0 ? "positive" : "negative";
+      text($("#chartHigh"), numberFormat(stats.max, ratePrecision));
+      text($("#chartLow"), numberFormat(stats.min, ratePrecision));
+      text($("#chartCount"), String(points.length));
+      text($("#chartPeriodChange"), `${change >= 0 ? "+" : ""}${change.toFixed(2)}%`);
+      $("#chartPeriodChange").className = change >= 0 ? "positive" : "negative";
+      text($("#chartUpdate"), `Latest observation: ${dateLabel(latest.date)} · retrieved ${timestampLabel(new Date())}`);
+    } catch (error) {
+      if (requestId !== state.chartRequest) return;
+      chart.innerHTML = `<div class="chart-placeholder">${escapeHtml(error instanceof Error ? error.message : "Historical rates could not be loaded.")}</div>`;
+      text($("#chartLatestRate"), "Unavailable");
+      text($("#chartChange"), "The source did not return a usable historical series.");
+      text($("#chartUpdate"), `Request checked ${timestampLabel(new Date())}`);
+      text($("#chartHigh"), "—");
+      text($("#chartLow"), "—");
+      text($("#chartCount"), "—");
+      text($("#chartPeriodChange"), "—");
+    }
+  }
+
+  async function loadNewsFeed(feed) {
+    const xmlText = await getText(feed.url, 0);
+    const xml = new DOMParser().parseFromString(xmlText, "application/xml");
+    if (xml.querySelector("parsererror")) throw new Error("The RSS response is not valid XML.");
+    const relevance = /\b(exchange|forex|currency|monetary|interest rate|inflation|euro|sterling|pound|dollar|yen|financial stability|economic policy|price stability|digital euro|central bank)\b/i;
+    const items = Array.from(xml.querySelectorAll("item")).map(item => {
+      const title = item.querySelector("title")?.textContent.trim() || "";
+      const url = safeExternalUrl(item.querySelector("link")?.textContent.trim());
+      const description = item.querySelector("description")?.textContent.trim() || "";
+      const parsedDescription = description
+        ? new DOMParser().parseFromString(description, "text/html").body.textContent.trim()
+        : "";
+      const date = new Date(item.querySelector("pubDate")?.textContent.trim() || "");
+      const category = item.querySelector("category")?.textContent.trim() || "";
+      if (!title || !url || Number.isNaN(date.getTime())) return null;
+      if (feed.filter && !relevance.test(`${title} ${parsedDescription} ${category}`)) return null;
+      return { title, url, description: parsedDescription, category, date, source: feed.name };
+    }).filter(item => item && item.date.getTime() >= Date.now() - 30 * 86400000);
+    return { source: feed.name, checkedAt: new Date(), items };
+  }
+
+  async function loadCurrencyNews() {
+    const feeds = await Promise.all(NEWS_FEEDS.map(async feed => {
+      try {
+        return await loadNewsFeed(feed);
+      } catch (error) {
+        return { source: feed.name, checkedAt: new Date(), items: [], error };
+      }
+    }));
+    const available = feeds.filter(feed => !feed.error);
+    if (!available.length) {
+      const errors = feeds.map(feed => `${feed.source}: ${feed.error instanceof Error ? feed.error.message : "unavailable"}`);
+      throw new Error(`All central-bank news feeds are unavailable (${errors.join("; ")}).`);
+    }
+    const articles = available.flatMap(feed => feed.items)
+      .sort((a, b) => b.date - a.date)
+      .slice(0, 10);
+    const list = $("#newsList");
+    if (!articles.length) {
+      list.innerHTML = '<p class="feed-message">No currency-relevant releases were found in the connected feeds from the past 30 days.</p>';
+    } else {
+      list.innerHTML = articles.map(article => {
+        const distinctSummary = article.description && article.description.toLowerCase() !== article.title.toLowerCase();
+        const summary = distinctSummary
+          ? `<p class="news-item-summary">${escapeHtml(article.description.length > 220 ? `${article.description.slice(0, 217)}…` : article.description)}</p>`
+          : "";
+        const detail = article.category ? `${article.source} · ${article.category}` : article.source;
+        return `<article class="news-item"><a href="${escapeAttribute(article.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(article.title)}</a>${summary}<div class="news-item-meta"><span>${escapeHtml(detail)}</span><span>Published ${timestampLabel(article.date)}</span></div></article>`;
+      }).join("");
+    }
+    const feedStatus = feeds.map(feed => `${feed.source}: ${timestampLabel(feed.checkedAt)}`).join(" · ");
+    const failed = feeds.filter(feed => feed.error).map(feed => feed.source);
+    text($("#newsUpdated"), `Feeds checked · ${feedStatus}${failed.length ? ` · Unavailable: ${failed.join(", ")}` : ""}`);
+  }
+
+  function calendarDateTime(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "Time unavailable";
+    return new Intl.DateTimeFormat(undefined, {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit"
+    }).format(date);
+  }
+
+  async function loadEconomicCalendar() {
+    let payload;
+    let checkedAt;
+    let usingSavedData = false;
+    let liveError = null;
+    try {
+      payload = await getJson(CALENDAR_API, 15 * 60 * 1000);
+      checkedAt = new Date(cache.get(CALENDAR_API)?.time || Date.now());
+      savePersistentData("economic-calendar", payload, checkedAt);
+    } catch (error) {
+      liveError = error;
+      const saved = readPersistentData("economic-calendar", 24 * 60 * 60 * 1000);
+      if (!saved) throw error;
+      payload = saved.data;
+      checkedAt = saved.savedAt;
+      usingSavedData = true;
+    }
+    if (!Array.isArray(payload)) throw new Error("The economic calendar feed returned an unexpected event list.");
+    const now = Date.now();
+    const events = payload.map(event => {
+      if (!event || typeof event !== "object" || typeof event.title !== "string") return null;
+      const date = new Date(event.date);
+      if (Number.isNaN(date.getTime())) return null;
+      return { ...event, parsedDate: date };
+    }).filter(event => event && event.parsedDate.getTime() >= now && event.parsedDate.getTime() <= now + 7 * 86400000)
+      .sort((a, b) => a.parsedDate - b.parsedDate)
+      .slice(0, 12);
+    const list = $("#calendarList");
+    if (!events.length) {
+      list.innerHTML = '<p class="feed-message">The feed has no remaining scheduled events in the next seven days. Check the source calendar for the latest schedule.</p>';
+    } else {
+      list.innerHTML = events.map(event => {
+        const impact = ["High", "Medium", "Low"].includes(event.impact) ? event.impact : "Unrated";
+        const impactClass = impact === "Unrated" ? "low" : impact.toLowerCase();
+        const region = event.country === "All" ? "Global" : countryFor(event.country);
+        const displayValue = value => value === null || value === undefined || value === "" ? "—" : String(value);
+        const actual = displayValue(event.actual);
+        const forecast = displayValue(event.forecast);
+        const previous = displayValue(event.previous);
+        return `<article class="calendar-event"><div class="calendar-event-time"><strong>${escapeHtml(calendarDateTime(event.date))}</strong><span>${escapeHtml(event.country || "—")}</span></div><div class="calendar-event-name"><strong>${escapeHtml(event.title)}</strong><small>${escapeHtml(region)} <span class="impact-badge impact-${impactClass}">${escapeHtml(impact)} impact</span></small></div><div class="calendar-event-data"><span>Actual<strong>${escapeHtml(actual)}</strong></span><span>Forecast<strong>${escapeHtml(forecast)}</strong></span><span>Previous<strong>${escapeHtml(previous)}</strong></span></div></article>`;
+      }).join("");
+    }
+    text($("#calendarUpdated"), usingSavedData
+      ? `Live feed unavailable (${liveError instanceof Error ? liveError.message : "request failed"}); showing saved data from ${timestampLabel(checkedAt)} (cached and may be stale).`
+      : `Feed retrieved ${timestampLabel(checkedAt)}`);
+  }
+
+  function showFeedError(listSelector, updatedSelector, error, sourceName) {
+    const message = error instanceof Error ? error.message : "The data feed could not be loaded.";
+    const punctuation = /[.!?]$/.test(message) ? "" : ".";
+    $(listSelector).innerHTML = `<p class="feed-message error">${escapeHtml(message)}${punctuation} Use the linked ${escapeHtml(sourceName)} source to check its current status.</p>`;
+    text($(updatedSelector), `Feed unavailable · checked ${timestampLabel(new Date())}`);
+  }
+
+  function showCurrencyDataError(error) {
+    const message = error instanceof Error ? error.message : "The currency reference feed could not be loaded.";
+    $("#globalRatesRows").innerHTML = `<li class="feed-message error">${escapeHtml(message)}</li>`;
+    $("#directoryRows").innerHTML = `<li class="directory-empty">${escapeHtml(message)}</li>`;
+    text($("#globalRatesUpdated"), "Rate snapshot unavailable");
+    text($("#directoryCount"), "Currency coverage unavailable");
+    text($("#directorySummaryCount"), "Unavailable");
+  }
+
+  function initializeMarketInsights() {
+    $("#directorySearch").addEventListener("input", () => {
+      $("#directoryDisclosure").open = true;
+      renderCurrencyDirectory();
+    });
+    $("#globalBase").addEventListener("change", renderGlobalRates);
+    $("#chartBase").addEventListener("change", updateRateChart);
+    $("#chartTarget").addEventListener("change", updateRateChart);
+    $$(".period-button").forEach(button => button.addEventListener("click", () => {
+      state.chartDays = Number(button.dataset.chartDays);
+      $$(".period-button").forEach(period => {
+        const active = period === button;
+        period.classList.toggle("active", active);
+        period.setAttribute("aria-pressed", String(active));
+      });
+      updateRateChart();
+    }));
+    loadCurrencyNews().catch(error => showFeedError("#newsList", "#newsUpdated", error, "central-bank news feeds"));
+    loadEconomicCalendar().catch(error => showFeedError("#calendarList", "#calendarUpdated", error, "calendar"));
+    loadHistoricalCodes().then(() => {
+      populateChartCurrencies();
+      return updateRateChart();
+    }).catch(error => {
+      $("#rateChart").innerHTML = `<div class="chart-placeholder">${escapeHtml(error instanceof Error ? error.message : "Historical rates could not be loaded.")}</div>`;
+      text($("#chartUpdate"), `Historical source checked ${timestampLabel(new Date())}`);
+    });
+  }
+
+  function navigate(page) {
+    if (page === "home") $("#converter").scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
   function init() {
@@ -1026,13 +1291,17 @@
       [state.from, state.to] = [state.to, state.from];
       $("#amountInput").value = toAmount;
       $("#convertedInput").value = fromAmount;
-      state.conversionSide = state.conversionSide === "from" ? "to" : "from";
+      state.conversionSide = "from";
       resizeAmountInput();
       resizeAmountInput($("#convertedInput"));
       updateConverterLabels();
       clearConversionResult();
     });
-    $("#convertButton").addEventListener("click", convert);
+    $("#convertButton").addEventListener("click", () => {
+      if (state.conversionTimer !== null) clearTimeout(state.conversionTimer);
+      state.conversionTimer = null;
+      convert();
+    });
     $("#amountInput").addEventListener("input", () => {
       state.conversionSide = "from";
       resizeAmountInput();
@@ -1057,53 +1326,21 @@
     $("#pickerClose").addEventListener("click", closePicker);
     $("#pickerBackdrop").addEventListener("click", event => { if (event.target === $("#pickerBackdrop")) closePicker(); });
     document.addEventListener("keydown", event => { if (event.key === "Escape" && !$("#pickerBackdrop").hidden) closePicker(); });
-    $("#menuToggle").addEventListener("click", () => {
-      const open = $("#menuToggle").getAttribute("aria-expanded") !== "true";
-      $("#menuToggle").setAttribute("aria-expanded", String(open));
-      $("#mainNav").classList.toggle("open", open);
-    });
-    $("#fiatSearch").addEventListener("input", event => { state.fiatSearch = event.target.value; state.fiatPage = 1; renderFiatPage(); });
-    $("#fiatSort").addEventListener("change", event => { state.fiatSort = event.target.value; renderFiatPage(); });
-    $("#cryptoSearch").addEventListener("input", event => { state.cryptoSearch = event.target.value; state.cryptoPage = 1; renderCryptoPage(); });
-    $("#cryptoSort").addEventListener("change", event => { state.cryptoSort = event.target.value; state.cryptoPage = 1; renderCryptoPage(); });
-    $("#historyApply").addEventListener("click", updateHistory);
-    $("#historyPeriod").addEventListener("change", event => {
-      const custom = event.target.value === "custom";
-      $("#customDates").hidden = !custom;
-      if (!custom) updateHistory();
-    });
-    $("#historyBase").addEventListener("change", updateHistory);
-    $("#historyTarget").addEventListener("change", updateHistory);
-    $("#detailUpdate").addEventListener("click", updateDetail);
-    $("#detailBase").addEventListener("change", updateDetail);
-    $("#detailTarget").addEventListener("change", updateDetail);
-    window.addEventListener("hashchange", handleRoute);
-    handleRoute();
-
+    initializeMarketInsights();
     loadCurrencies().then(() => {
-      renderPopularPairs();
-      if (state.currentPage === "currencies") renderFiatPage();
-      if (state.currentPage === "history") updateHistory();
-      if (state.currentPage === "detail") {
-        $("#detailBase").value = state.detailBase;
-        $("#detailTarget").value = state.detailTarget;
-        updateDetail();
-      }
+      scheduleConversion();
+      if (state.historicalCodes.length) populateChartCurrencies();
+      populateGlobalBase();
+      renderGlobalRates();
+      renderCurrencyDirectory();
     }).catch(error => {
       setConverterError(error.message);
-      $("#popularPairs").innerHTML = `<div class="pair-loading">${escapeHtml(error.message)}</div>`;
+      showCurrencyDataError(error);
     });
     loadCoins().catch(error => {
-      const preview = $("#cryptoPreview");
-      if (preview) preview.innerHTML = `<div class="loading-row">${escapeHtml(error.message)}</div>`;
-      const body = $("#cryptoTable");
-      if (body && state.currentPage === "crypto") body.innerHTML = `<tr><td colspan="6" class="loading-cell">${escapeHtml(error.message)}</td></tr>`;
+      state.coinError = error.message;
+      renderPicker();
     });
-    const today = isoDay(new Date());
-    $("#historyEnd").max = today;
-    $("#historyEnd").value = today;
-    $("#historyStart").value = isoDay(addDays(new Date(), -30));
-    $("#historyStart").max = today;
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });
