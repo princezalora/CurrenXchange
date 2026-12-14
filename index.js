@@ -180,7 +180,7 @@
     const region = flagFor(code);
     if (!region) return svgIcon("globe", "icon flag-fallback");
     const title = escapeAttribute(label || countryFor(code));
-    const src = `https://flagcdn.com/w40/${region}.png`;
+    const src = `https://flagcdn.com/${region}.svg`;
     return `<img class="flag-image" src="${src}" alt="" title="${title}" loading="lazy" decoding="async">`;
   }
 
