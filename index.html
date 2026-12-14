@@ -2,9 +2,9 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#eaf3ff">
-    <meta name="description" content="Convert currencies and crypto, explore sourced exchange-rate charts and global rates, read FX news, and check upcoming economic events with CurrenXchange.">
+    <meta name="description" content="Convert currencies and cryptocurrencies with current exchange rates using CurrenXchange.">
     <title>CurrenXchange — Currency &amp; crypto converter</title>
     <link rel="preconnect" href="https://api.coingecko.com">
     <link rel="preconnect" href="https://images.coingecko.com">
@@ -72,110 +72,71 @@
           </div>
         </section>
       </section>
-
-      <div class="market-content page-width">
-        <section class="market-section" id="exchange-charts" aria-labelledby="exchangeChartsTitle">
-          <div class="market-section-heading">
-            <p class="section-kicker">DAILY REFERENCE DATA</p>
-            <h2 id="exchangeChartsTitle">Exchange-rate charts</h2>
-            <p>Explore daily central-bank reference observations. Weekends and market holidays have no published point.</p>
+      <section class="market-insights page-width" id="marketInsights" aria-labelledby="marketHeading">
+        <header class="market-heading">
+          <div>
+            <p class="section-kicker">GLOBAL REFERENCE DATA</p>
+            <h2 id="marketHeading">Exchange rates, with context</h2>
+            <p>Explore the movement behind a rate, then compare currencies against a common base.</p>
           </div>
-          <div class="insight-card chart-card">
-            <div class="insight-controls">
-              <label>Base currency<select id="chartBase" aria-label="Chart base currency"></select></label>
-              <span class="control-divider" aria-hidden="true">to</span>
-              <label>Quote currency<select id="chartTarget" aria-label="Chart quote currency"></select></label>
-              <div class="period-control" role="group" aria-label="Chart period">
-                <button type="button" class="period-button active" data-chart-days="30" aria-pressed="true">1M</button>
-                <button type="button" class="period-button" data-chart-days="90" aria-pressed="false">3M</button>
-                <button type="button" class="period-button" data-chart-days="365" aria-pressed="false">1Y</button>
+          <span class="market-note">Reference rates · Not a retail quote</span>
+        </header>
+        <div class="market-grid">
+          <article class="market-card chart-card" aria-labelledby="chartHeading">
+            <div class="market-card-heading">
+              <div><h3 id="chartHeading">Exchange rate chart</h3><p>Daily business-day observations</p></div>
+              <div class="period-switch" role="group" aria-label="Chart period">
+                <button type="button" class="active" data-market-days="30" aria-pressed="true">1M</button>
+                <button type="button" data-market-days="90" aria-pressed="false">3M</button>
+                <button type="button" data-market-days="365" aria-pressed="false">1Y</button>
               </div>
             </div>
-            <div class="chart-summary">
-              <div><span>Latest observation</span><strong id="chartLatestRate">—</strong><small id="chartChange">Choose a pair to load the historical series.</small></div>
-              <span class="chart-update" id="chartUpdate">Waiting for historical data…</span>
+            <div class="market-chart-controls">
+              <label>Base currency<select id="marketChartBase" aria-label="Chart base currency"><option value="USD">USD — US Dollar</option></select></label>
+              <span class="market-pair-divider" aria-hidden="true">to</span>
+              <label>Quote currency<select id="marketChartTarget" aria-label="Chart quote currency"><option value="EUR">EUR — Euro</option></select></label>
             </div>
-            <div class="chart-wrap" id="rateChart"><div class="chart-placeholder">Loading historical exchange rates…</div></div>
-            <div class="chart-axis"><span id="chartStart"></span><span id="chartEnd"></span></div>
-            <div class="chart-stats market-chart-stats">
-              <div><span>Period high</span><strong id="chartHigh">—</strong></div>
-              <div><span>Period low</span><strong id="chartLow">—</strong></div>
-              <div><span>Observations</span><strong id="chartCount">—</strong></div>
-              <div><span>Period change</span><strong id="chartPeriodChange">—</strong></div>
+            <div class="market-chart-summary">
+              <div><span>Latest reference rate</span><strong id="marketChartLatest">—</strong></div>
+              <div><span>Change over selected period</span><strong id="marketChartChange">—</strong></div>
+              <small id="marketChartUpdated">Loading historical observations…</small>
             </div>
-            <p class="source-note">Source: <a href="https://frankfurter.dev/" target="_blank" rel="noopener noreferrer">Frankfurter API</a>, using European Central Bank reference-rate observations. This is a daily reference series, not a live trading quote.</p>
-          </div>
-        </section>
-
-        <section class="market-section" id="global-rates" aria-labelledby="globalRatesTitle">
-          <div class="market-section-heading">
-            <p class="section-kicker">CROSS-CURRENCY SNAPSHOT</p>
-            <h2 id="globalRatesTitle">Global exchange rates</h2>
-            <p>Compare the provider’s latest reference snapshot. Cross rates are calculated from the same USD-based dataset.</p>
-          </div>
-          <div class="insight-card">
-            <div class="rates-toolbar">
-              <label>Show rates for<select id="globalBase" aria-label="Choose base currency for global exchange rates"></select></label>
-              <span id="globalRatesUpdated" class="source-meta">Loading latest provider snapshot…</span>
+            <div class="market-chart-stats" aria-label="Rate range statistics">
+              <div><span>Period high</span><strong id="marketChartHigh">—</strong></div>
+              <div><span>Period average</span><strong id="marketChartAverage">—</strong></div>
+              <div><span>Period low</span><strong id="marketChartLow">—</strong></div>
             </div>
-            <p class="global-rate-label">1 <strong id="globalBaseHeading">USD</strong> equals</p>
-            <ul class="global-rates-list" id="globalRatesRows"><li class="feed-message">Loading rates…</li></ul>
-            <p class="source-note">Source: <a href="https://www.exchangerate-api.com/docs/free" target="_blank" rel="noopener noreferrer">ExchangeRate-API</a>. Values are indicative reference rates; providers and cash exchangers may quote different prices or fees.</p>
-          </div>
-        </section>
-
-        <section class="market-section" id="currency-news" aria-labelledby="currencyNewsTitle">
-          <div class="market-section-heading">
-            <p class="section-kicker">RECENT REPORTING</p>
-            <h2 id="currencyNewsTitle">Latest currency news</h2>
-            <p>Recent policy announcements, rate decisions, and macroeconomic updates from major central banks, linked to each official release.</p>
-          </div>
-          <div class="insight-card">
-            <div class="feed-toolbar"><span>Official central-bank updates</span><span id="newsUpdated" class="source-meta">Loading latest headlines…</span></div>
-            <div id="newsList" class="news-list" aria-live="polite"><p class="feed-message">Loading recent currency coverage…</p></div>
-            <p class="source-note">Sources: <a href="https://www.ecb.europa.eu/rss/press.html" target="_blank" rel="noopener noreferrer">European Central Bank</a>, <a href="https://www.federalreserve.gov/feeds/press_monetary.xml" target="_blank" rel="noopener noreferrer">Federal Reserve</a>, and <a href="https://www.bankofengland.co.uk/rss/news" target="_blank" rel="noopener noreferrer">Bank of England</a> release feeds. Publication dates come from each source feed.</p>
-          </div>
-        </section>
-
-        <section class="market-section" id="economic-calendar" aria-labelledby="economicCalendarTitle">
-          <div class="market-section-heading">
-            <p class="section-kicker">UPCOMING RELEASES</p>
-            <h2 id="economicCalendarTitle">Economic calendar</h2>
-            <p>Scheduled indicators and central-bank events can move currencies. Times are displayed in your local timezone.</p>
-          </div>
-          <div class="insight-card">
-            <div class="feed-toolbar"><span>Upcoming market events</span><span id="calendarUpdated" class="source-meta">Loading event schedule…</span></div>
-            <div class="calendar-list" id="calendarList" aria-live="polite"><p class="feed-message">Loading upcoming events…</p></div>
-            <p class="source-note">Calendar feed: <a href="https://www.forexfactory.com/calendar" target="_blank" rel="noopener noreferrer">Forex Factory</a>. Forecasts are estimates; event times or values may be revised by the provider.</p>
-          </div>
-        </section>
-
-        <section class="market-section" id="currency-directory" aria-labelledby="currencyDirectoryTitle">
-          <div class="market-section-heading">
-            <p class="section-kicker">REFERENCE DIRECTORY</p>
-            <h2 id="currencyDirectoryTitle">World currency directory</h2>
-            <p>Search currency codes, localized names, symbols, and the country or monetary area associated with each code.</p>
-          </div>
-          <div class="insight-card">
-            <div class="directory-toolbar">
-              <label class="search-box directory-search"><svg class="icon" aria-hidden="true" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="directorySearch" type="search" placeholder="Search currency, code or country" aria-label="Search currency directory"></label>
-              <span id="directoryCount" class="source-meta">Loading provider currency coverage…</span>
+            <div class="chart-wrap market-chart" id="marketRateChart" aria-live="polite">
+              <div class="chart-placeholder"><span class="mini-spinner"></span> Loading historical rates…</div>
             </div>
-            <details class="directory-disclosure" id="directoryDisclosure">
-              <summary><span>Browse all covered currencies</span><span id="directorySummaryCount">Loading…</span></summary>
-              <ul class="directory-list" id="directoryRows"><li class="directory-empty">Loading currency directory…</li></ul>
-            </details>
-            <p class="source-note">Coverage is based on currencies returned by ExchangeRate-API. Symbols use the browser’s CLDR currency data and may be shared by multiple currencies; use the ISO code to distinguish them.</p>
-          </div>
-        </section>
-      </div>
-
+            <div class="chart-axis"><span id="chartStart">—</span><span id="chartEnd">—</span></div>
+            <p class="market-source">Source: <a href="https://frankfurter.dev/" target="_blank" rel="noopener noreferrer">European Central Bank reference rates via Frankfurter API</a>. Last-updated value is the latest available business-day observation; rates are not intraday.</p>
+          </article>
+          <article class="market-card global-rates-card" aria-labelledby="globalRatesHeading">
+            <div class="market-card-heading">
+              <div><h3 id="globalRatesHeading">Global exchange rates</h3><p>Compare supported currencies against a shared base</p></div>
+            </div>
+            <div class="global-rate-controls">
+              <label>1 unit of<select id="globalRateBase" aria-label="Global rates base currency"><option value="USD">USD — US Dollar</option></select></label>
+              <label class="global-rate-search">Filter currencies<input id="globalRateSearch" type="search" placeholder="Search name or code" autocomplete="off"></label>
+            </div>
+            <div class="global-rate-columns" aria-hidden="true"><span>Currency</span><span>Rate</span></div>
+            <div class="global-rate-list" id="globalRateList" aria-live="polite">
+              <div class="chart-placeholder"><span class="mini-spinner"></span> Loading global rates…</div>
+            </div>
+            <div class="global-rate-footer">
+              <span id="globalRateCount">Loading rates…</span>
+              <span id="globalRateUpdated">Source: ExchangeRate-API</span>
+            </div>
+            <p class="market-source">Rates use a single USD-base snapshot to calculate cross-rates. Source: <a href="https://www.exchangerate-api.com/" target="_blank" rel="noopener noreferrer">ExchangeRate-API</a>.</p>
+          </article>
+        </div>
+      </section>
     </main>
 
     <footer class="site-footer">
       <div class="page-width footer-main">
         <div class="footer-about"><a class="brand brand-footer" href="#home"><span class="brand-mark" aria-hidden="true"><span></span><span></span></span><span>Curren<span class="brand-blue">X</span>change</span></a></div>
-        <div class="footer-links footer-sources"><strong>Data sources</strong><span>Live fiat rates: ExchangeRate-API</span><span>Historical rates: Frankfurter / ECB</span><span>Currency news: central-bank feeds</span><span>Economic calendar: Forex Factory</span><span>Crypto markets: CoinGecko</span></div>
       </div>
       <div class="page-width footer-bottom"><span>© 2026 CurrenXchange. All rights reserved.</span></div>
     </footer>
